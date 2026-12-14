@@ -110,6 +110,12 @@ button.del:disabled{opacity:.6}
 .tabs{display:flex;gap:6px;background:var(--surface-2);padding:4px;border-radius:11px;margin:12px 0}
 .tabs button{flex:1;background:none;border:0;padding:8px;border-radius:8px;font-size:13px;font-weight:650;color:var(--fg-dim);cursor:pointer}
 .tabs button[aria-pressed="true"]{background:var(--surface);color:var(--fg)}
+.daterow{display:flex;gap:6px;align-items:center;margin:0 0 10px}
+.daterow input[type=date]{flex:1;min-width:0;margin:0}
+.daynav{flex:none;width:38px;height:38px;padding:0;background:var(--surface-2);color:var(--fg);
+  border:1px solid var(--line);border-radius:9px;font-size:20px;line-height:1;cursor:pointer}
+.daynav:disabled{opacity:.4}
+.daterow .btn.sm{flex:none}
 .stat{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px}
 .stat b{display:block;font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
 .stat span{font-size:11px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;color:var(--fg-faint)}
@@ -243,6 +249,12 @@ button.del:disabled{opacity:.6}
       <button id="f30" aria-pressed="false">30 days</button>
       <button id="fAll" aria-pressed="false">All</button>
     </div>
+    <div class="daterow">
+      <button class="daynav" id="fPrev" aria-label="Previous day">&#8249;</button>
+      <input id="fDate" type="date" aria-label="Show a single date">
+      <button class="daynav" id="fNext" aria-label="Next day">&#8250;</button>
+      <button class="btn alt sm" id="fDateClear" hidden>Clear</button>
+    </div>
     <p class="tiny" id="mLabel" style="margin:0 0 4px"></p>
     <div id="allFeed"></div>
   </section>
@@ -355,7 +367,7 @@ button.del:disabled{opacity:.6}
 
 <script src="config.js"></script>
 <script type="module">
-const APP_VERSION = "1.6.0";
+const APP_VERSION = "1.7.0";
 const $ = s => document.querySelector(s);
 const esc = s => String(s??"").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls = { get(k){ try{return localStorage.getItem(k)}catch{return null} }, set(k,v){ try{localStorage.setItem(k,v)}catch{} } };
@@ -968,8 +980,21 @@ async function boot(){
   /* ----- master views ----- */
   const WINDOW_DAYS = 30;        // the live feed stays bounded; "All" loads on demand
   let allEntries = [], people = [], range = 0, archive = null;
+
+  // One chosen calendar day, or null for the quick ranges above. The live feed
+  // only holds the last WINDOW_DAYS, so an older date is served from the archive.
+  let pickDate = null;
+  const isoOf = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  const dateOf = iso => { const [y,m,d] = iso.split('-').map(Number); return new Date(y, m-1, d, 0,0,0,0); };
+  const pickNeedsArchive = () => !!pickDate && pickDate < dayStart(WINDOW_DAYS);
+
   function filtered(){
     const who = $('#fPerson').value;
+    if(pickDate){
+      const to = new Date(pickDate); to.setDate(to.getDate()+1);
+      const src = pickNeedsArchive() ? (archive||[]) : allEntries;
+      return src.filter(e => (!who || e.uid===who) && tsOf(e) >= pickDate && tsOf(e) < to);
+    }
     if(range < 0) return (archive||[]).filter(e => !who || e.uid===who);
     const from = dayStart(range);
     return allEntries.filter(e => (!who || e.uid===who) && tsOf(e) >= from);
@@ -980,8 +1005,13 @@ async function boot(){
     archive = s.docs.map(d=>({id:d.id, ...d.data()})).sort((a,b)=>tsOf(b)-tsOf(a));
   }
   function paintAll(){
-    render($('#allFeed'), filtered(), true, range===0 ? 'Nothing uploaded today yet.' : 'No uploads in this range.', true);
-    $('#mLabel').textContent = range<0 ? 'Everything ever uploaded is shown.'
+    const list = filtered();
+    const empty = pickDate ? 'No stock or bill photos on this date.'
+      : range===0 ? 'Nothing uploaded today yet.' : 'No uploads in this range.';
+    render($('#allFeed'), list, true, empty, true);
+    $('#mLabel').textContent = pickDate
+      ? dayLabel(pickDate) + ' — ' + list.length + ' upload' + (list.length===1?'':'s') + '. Tap Clear for the ranges.'
+      : range<0 ? 'Everything ever uploaded is shown.'
       : 'Showing the last '+(range||1)+' day'+((range||1)>1?'s':'')+'. Tap All for the full history.';
     const t0 = dayStart(0);
     $('#mToday').textContent = allEntries.filter(e => tsOf(e) >= t0).length;
@@ -990,6 +1020,7 @@ async function boot(){
   const rangeBtns = {0:'#fToday', 7:'#fWeek', 30:'#f30', '-1':'#fAll'};
   Object.entries(rangeBtns).forEach(([k,sel]) => $(sel).onclick = async () => {
     range = Number(k);
+    clearDate();
     Object.values(rangeBtns).forEach(s => $(s).setAttribute('aria-pressed', s===sel ? 'true':'false'));
     if(range < 0 && !archive){
       $('#allFeed').innerHTML = '<div class="feed-empty">Loading the full history…</div>';
@@ -999,6 +1030,48 @@ async function boot(){
     paintAll();
   });
   $('#fPerson').onchange = paintAll;
+
+  /* ----- date filter: one calendar day at a time ----- */
+  function dayLabel(d){
+    const t = dayStart(0), y = dayStart(1);
+    if(d.getTime() === t.getTime()) return 'Today';
+    if(d.getTime() === y.getTime()) return 'Yesterday';
+    return d.toLocaleDateString([], {weekday:'short', day:'numeric', month:'short', year:'numeric'});
+  }
+  function clearDate(){
+    pickDate = null;
+    $('#fDate').value = '';
+    $('#fDateClear').hidden = true;
+    $('#fNext').disabled = false;
+    // put the highlight back on whichever quick range is live
+    Object.entries(rangeBtns).forEach(([k,sel]) => $(sel).setAttribute('aria-pressed', Number(k)===range ? 'true':'false'));
+  }
+  async function setDate(d){
+    const today = dayStart(0);
+    if(d > today) d = today;                       // nothing is uploaded in the future
+    pickDate = d;
+    $('#fDate').value = isoOf(d);
+    $('#fDateClear').hidden = false;
+    $('#fNext').disabled = d.getTime() === today.getTime();
+    Object.values(rangeBtns).forEach(s => $(s).setAttribute('aria-pressed','false'));
+    if(pickNeedsArchive() && !archive){
+      $('#allFeed').innerHTML = '<div class="feed-empty">Loading older uploads…</div>';
+      $('#mLabel').textContent = dayLabel(d);
+      try{ await loadArchive(); }
+      catch(e){ $('#allFeed').innerHTML = '<div class="feed-empty">Could not load that far back.</div>'; return; }
+    }
+    paintAll();
+  }
+  $('#fDate').max = isoOf(dayStart(0));
+  $('#fDate').onchange = () => { const v = $('#fDate').value; v ? setDate(dateOf(v)) : (clearDate(), paintAll()); };
+  $('#fDateClear').onclick = () => { clearDate(); paintAll(); };
+  function step(n){
+    const base = pickDate ? new Date(pickDate) : dayStart(0);
+    base.setDate(base.getDate() + n);
+    setDate(base);
+  }
+  $('#fPrev').onclick = () => step(-1);
+  $('#fNext').onclick = () => step(1);
 
   function paintPeople(){
     const list = people.filter(p => p.role!=='master');
