@@ -99,6 +99,8 @@ button.del:disabled{opacity:.6}
 .lightbox.on{display:grid}
 .lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:10px}
 .lightbox .close{position:absolute;top:14px;right:16px;width:40px;height:40px;border:0;border-radius:50%;background:rgba(255,255,255,.14);color:#fff;font-size:22px;line-height:1;cursor:pointer}
+.lightbox .dl{position:absolute;top:14px;left:16px;height:40px;padding:0 16px;border:0;border-radius:20px;background:rgba(255,255,255,.14);color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:7px}
+.lightbox .dl:active{background:rgba(255,255,255,.3)}
 .shot .tag{position:absolute;left:7px;top:7px;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;
   background:rgba(0,0,0,.62);color:#fff;padding:3px 7px;border-radius:6px}
 .drop{border:1.5px dashed var(--line);border-radius:11px;padding:20px 14px;text-align:center;color:var(--fg-dim);cursor:pointer;background:var(--bg)}
@@ -1322,6 +1324,33 @@ if('serviceWorker' in navigator){
     if (!box) return;
     var full = box.querySelector('img');
     var shut = function () { box.classList.remove('on'); full.removeAttribute('src'); };
+    /* Save the photo to the phone. The src is a base64 data URL, so it is turned
+       into a blob first: a data: href with download is unreliable on mobile, and a
+       blob downloads the same bytes with no re-encoding. Extension comes from the
+       data URL's own mime, so a PDF would save as .pdf if uploads ever allow one. */
+    var save = function () {
+      var src = full.getAttribute('src');
+      if (!src) return;
+      var mime = (/^data:([^;,]+)/.exec(src) || [, 'image/jpeg'])[1];
+      var exts = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/heic': 'heic', 'application/pdf': 'pdf' };
+      var ext = exts[mime] || (mime.split('/')[1] || 'jpg');
+      var stem = (full.alt || 'photo').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'photo';
+      var href = src, blob = false;
+      try {
+        var bin = atob(src.slice(src.indexOf(',') + 1));
+        var buf = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+        href = URL.createObjectURL(new Blob([buf], { type: mime }));
+        blob = true;
+      } catch (err) { /* not a data URL - fall back to the src itself */ }
+      var a = document.createElement('a');
+      a.href = href;
+      a.download = stem + '-' + new Date().toISOString().slice(0, 10) + '.' + ext;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (blob) setTimeout(function () { URL.revokeObjectURL(href); }, 10000);
+    };
     document.addEventListener('click', function (ev) {
       var img = ev.target.closest('.shot img');
       if (img && img.src && !img.closest('.shot').classList.contains('missing')) {
@@ -1330,12 +1359,14 @@ if('serviceWorker' in navigator){
         box.classList.add('on');
         return;
       }
+      if (ev.target.closest('#lightbox .dl')) { save(); return; }
       if (ev.target.closest('#lightbox')) shut();
     });
     document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') shut(); });
   })();
 </script>
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo">
+  <button class="dl" type="button">&darr; Save</button>
   <button class="close" type="button" aria-label="Close">&times;</button>
   <img alt="">
 </div>
