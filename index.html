@@ -90,6 +90,15 @@ button.del:disabled{opacity:.6}
 .shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:8px;margin-top:11px}
 .shot{position:relative;border-radius:11px;overflow:hidden;background:var(--surface-2);aspect-ratio:4/3;max-width:100%;max-height:250px}
 .shot img{width:100%;height:100%;object-fit:cover}
+/* Tapping a shot opens it full size. The photo is base64 in Firestore and is
+   already loaded in full for the thumbnail, so the overlay reuses the same src
+   uncropped - no second fetch, and it still works offline. Worth having: .shot
+   crops to 4/3 with object-fit:cover, so a bill is unreadable until enlarged. */
+.shot img{cursor:zoom-in}
+.lightbox{position:fixed;inset:0;z-index:90;display:none;place-items:center;background:rgba(0,0,0,.82);padding:18px}
+.lightbox.on{display:grid}
+.lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:10px}
+.lightbox .close{position:absolute;top:14px;right:16px;width:40px;height:40px;border:0;border-radius:50%;background:rgba(255,255,255,.14);color:#fff;font-size:22px;line-height:1;cursor:pointer}
 .shot .tag{position:absolute;left:7px;top:7px;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;
   background:rgba(0,0,0,.62);color:#fff;padding:3px 7px;border-radius:6px}
 .drop{border:1.5px dashed var(--line);border-radius:11px;padding:20px 14px;text-align:center;color:var(--fg-dim);cursor:pointer;background:var(--bg)}
@@ -1303,6 +1312,32 @@ if('serviceWorker' in navigator){
     }catch(e){ console.warn('sw', e); }
   });
 }
+
+  /* Open any delivery photo full size.
+     Delegated from the document on purpose: the feed re-renders its cards on
+     every update, so a handler bound to each <img> would stop working after
+     the first refresh. A shot whose photo failed to load is left alone. */
+  (function () {
+    var box = document.getElementById('lightbox');
+    if (!box) return;
+    var full = box.querySelector('img');
+    var shut = function () { box.classList.remove('on'); full.removeAttribute('src'); };
+    document.addEventListener('click', function (ev) {
+      var img = ev.target.closest('.shot img');
+      if (img && img.src && !img.closest('.shot').classList.contains('missing')) {
+        full.src = img.src;
+        full.alt = img.alt || 'Photo';
+        box.classList.add('on');
+        return;
+      }
+      if (ev.target.closest('#lightbox')) shut();
+    });
+    document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') shut(); });
+  })();
 </script>
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo">
+  <button class="close" type="button" aria-label="Close">&times;</button>
+  <img alt="">
+</div>
 </body>
 </html>
